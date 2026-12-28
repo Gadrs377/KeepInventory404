@@ -18,7 +18,7 @@
 //   da foto é remontado: https://{conta}.vteximg.com.br/arquivos/ids/{n}-320-320
 // - O tamanho não é guardado: sai do nome.
 
-import { worthKeeping, MARKETPLACES } from './filtro.js';
+import { worthKeeping, cleanBrand, MARKETPLACES } from './filtro.js';
 
 // Lojas do catálogo: [endereço da busca, conta das imagens]. SÓ ACRESCENTAR NO
 // FIM: a posição de cada uma está gravada nos produtos (p.i % 64).
@@ -146,7 +146,7 @@ export function rowsFromVtex(p, host) {
     // Produto com variações (sabores, tamanhos): o nome da variação completa o nome.
     const extra = items.length > 1 && it.name && !base.toLowerCase().includes(String(it.name).toLowerCase()) ? ` ${it.name}` : '';
     const image = it.images && it.images[0] && it.images[0].imageUrl;
-    out.push({ e, name: tidyName(base + extra), category, brand: String(p.brand || '').trim(), i: packImage(store, store === NO_STORE ? 0 : imageIdOf(image)) });
+    out.push({ e, name: tidyName(base + extra), category, brand: cleanBrand(p.brand), i: packImage(store, store === NO_STORE ? 0 : imageIdOf(image)) });
   }
   return out;
 }
@@ -237,7 +237,7 @@ export async function catalogGet(db, code) {
     && !!(await db.prepare('SELECT 1 AS x FROM foto WHERE e = ?').bind(e).first().catch(() => null));
   return {
     name: nameIds.map((id) => text.get(id) || '').join(' ').trim(),
-    brand: brandId ? text.get(brandId) || '' : '',
+    brand: brandId ? cleanBrand(text.get(brandId)) : '',
     ean: String(code).trim(),
     image,
     category: catId ? text.get(catId) || '' : '',
@@ -273,7 +273,7 @@ export async function catalogLearn(db, products) {
     const e = gtinNumber(product && product.ean);
     if (!e || !product.name) continue;
     const store = STORE_OF.has(product.store) ? STORE_OF.get(product.store) : NO_STORE;
-    rows.push({ e, name: product.name, category: product.category || '', brand: String(product.brand || '').trim(), i: packImage(store, store === NO_STORE ? 0 : imageIdOf(product.image)) });
+    rows.push({ e, name: product.name, category: product.category || '', brand: cleanBrand(product.brand), i: packImage(store, store === NO_STORE ? 0 : imageIdOf(product.image)) });
   }
   if (!rows.length) return 0;
   await ensureSchema(db);

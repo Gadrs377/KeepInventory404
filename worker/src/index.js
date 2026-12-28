@@ -20,7 +20,7 @@
 //                                  e devolve marca, produto, tamanho e um texto de busca
 
 import { catalogGet, catalogLearn, catalogStep, catalogStats, catalogSample, photoSave, photoGet } from './catalog.js';
-import { isKit } from './filtro.js';
+import { isKit, cleanBrand } from './filtro.js';
 import { telSave, telRead, telCount, telPrune, telKey } from './telemetry.js';
 import { backupRoute } from './backup.js';
 import { communityRoute, bestName } from './community.js';
@@ -936,7 +936,7 @@ export function toProduct(p, host, wantedEan) {
   const image = item.images && item.images[0] && item.images[0].imageUrl;
   return {
     name: (p.productName || '').trim(),
-    brand: (p.brand || '').trim(),
+    brand: cleanBrand(p.brand),
     size: sizeOf(p.productName || ''),
     ean: item.ean || wantedEan || '',
     image: image ? smallImage(image) : '',

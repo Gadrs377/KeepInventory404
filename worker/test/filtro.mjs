@@ -1,7 +1,7 @@
 // O que o robô do catálogo guarda e o que deixa de fora: node test/filtro.mjs
 // Nomes e categorias reais das lojas (12/2026).
 import assert from 'node:assert/strict';
-import { worthKeeping, isKit } from '../src/filtro.js';
+import { worthKeeping, isKit, cleanBrand } from '../src/filtro.js';
 
 const AM = 'www.americanas.com.br';
 const keep = (name, category = '', host = 'loja.test', e = 7891000100103) => worthKeeping({ e, name, category, host });
@@ -49,4 +49,6 @@ assert.equal(keep('Queijo Fatiado Kg', '/Frios/', 'loja.test', 2000000012346), f
 assert.equal(keep('Picanha Bovina a Vácuo Zaffari', '/Carnes/', 'www.zaffari.com.br', 2000000012346), true);
 assert.equal(isKit('Kit 2X: Macarrão Ninho'), true);
 assert.equal(isKit('Kit Kat 41,5g', AM), false);
-console.log(`${IN.length + OUT.length + 5} casos do filtro passaram`);
+assert.equal(cleanBrand('Não Disponível'), '');
+assert.equal(cleanBrand(' Nestlé '), 'Nestlé');
+console.log(`${IN.length + OUT.length + 7} casos do filtro passaram`);

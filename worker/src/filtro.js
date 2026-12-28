@@ -51,3 +51,6 @@ export function worthKeeping({ e, name, category = '', host = '' }) {
   if (MARKETPLACES.has(host)) return !NOT_FOOD.test(n);
   return !OFF_CATEGORY.test(c) || HOME_CATEGORY.test(c) || KEEP.test(n);
 }
+
+// Marca que a loja preenche só por preencher ("Não Disponível") vale como sem marca.
+export const cleanBrand = (b) => { const t = String(b || '').trim(); return /^(nao disponivel|nao informad[oa]|sem marca|generic[oa]?|outros|n\/a|-+)$/.test(norm(t)) ? '' : t; };
