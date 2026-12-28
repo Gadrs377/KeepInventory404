@@ -46,6 +46,7 @@ for (const [n, c, h] of OUT) assert.equal(keep(n, c, h), false, `devia ficar for
 // Livro (ISBN) e código interno de balança.
 assert.equal(keep('Tatu-balão', '/Alimentos e bebidas/', AM, 9786586881844), false);
 assert.equal(keep('Queijo Fatiado Kg', '/Frios/', 'loja.test', 2000000012346), false);
+assert.equal(keep('Picanha Bovina a Vácuo Zaffari', '/Carnes/', 'www.zaffari.com.br', 2000000012346), true);
 assert.equal(isKit('Kit 2X: Macarrão Ninho'), true);
 assert.equal(isKit('Kit Kat 41,5g', AM), false);
-console.log(`${IN.length + OUT.length + 4} casos do filtro passaram`);
+console.log(`${IN.length + OUT.length + 5} casos do filtro passaram`);

@@ -29,6 +29,7 @@ const KIT = /\b(kit|combo)s? ?(c\/|com )?\d+ ?(x|un|unid\w*|und|pcs|pecas|potes?
 const MARKET_KIT = /\b(kit(?! ?kat)|combo|cesta|atacado|granel)\b|\b(embalagem|caixa|pacote|fardo|display|cx|pct) (com|c\/) ?\d+|\bc\/ ?\d+|\b\d+ ?(caixas|pacotes|potes|garrafas|latas|sacos|frascos|pecas|pcs)\b|^\d{1,3} (?!(em|cereais|graos|queijos|coracoes|corticas)\b)[a-z]+s\b|\b\d+ ?x\b|\+ ?(copo|taca|toalha|caneca|brinde)/;
 const NOT_FOOD = /\b(eletric[oa]s?|cozedor|cooker|manta|armazenamento|organizador(a|es)?|para vender|pesca|gel cola|fixacao|capilar|cabelos?|livro|cobertor|almofada|camiseta|adesivos?|enfeites?|fantasia|pelucia|caes|cachorros?|gatos?|suporte|refratometro|tapioqueira|modeladora|iluminadora|halloween|maquina|luminaria|quadro|capinha|brinquedo)\b|^(tacas?|copos?|canecas?|garrafas?|cestas?|potes?) /;
 
+const HOUSE_STORE = 'www.zaffari.com.br';
 export const MARKETPLACES = new Set(['www.americanas.com.br']);
 
 export const isKit = (name, host = '') => {
@@ -43,8 +44,9 @@ export function worthKeeping({ e, name, category = '', host = '' }) {
   if (n.replace(/[^a-z]/g, '').length < 4) return false;
   if (ADULT.test(n) || ADULT.test(c)) return false;
   // Livro (ISBN) e código interno de balança (13 dígitos começando com 2: cada
-  // loja usa o mesmo número para um produto diferente).
-  if ((e >= 978e10 && e < 980e10) || (e >= 2e12 && e < 3e12)) return false;
+  // loja usa o mesmo número para um produto diferente; vale o de onde a casa compra).
+  if (e >= 978e10 && e < 980e10) return false;
+  if (e >= 2e12 && e < 3e12 && host !== HOUSE_STORE) return false;
   if (isKit(name, host)) return false;
   if (MARKETPLACES.has(host)) return !NOT_FOOD.test(n);
   return !OFF_CATEGORY.test(c) || HOME_CATEGORY.test(c) || KEEP.test(n);
