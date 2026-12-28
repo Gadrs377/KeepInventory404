@@ -19,7 +19,8 @@
 //   POST /identify              -> lê a embalagem numa foto (IA grátis da Cloudflare)
 //                                  e devolve marca, produto, tamanho e um texto de busca
 
-import { catalogGet, catalogLearn, catalogStep, catalogStats, photoSave, photoGet } from './catalog.js';
+import { catalogGet, catalogLearn, catalogStep, catalogStats, catalogSample, photoSave, photoGet } from './catalog.js';
+import { isKit } from './filtro.js';
 import { telSave, telRead, telCount, telPrune, telKey } from './telemetry.js';
 import { backupRoute } from './backup.js';
 import { communityRoute, bestName } from './community.js';
@@ -43,7 +44,6 @@ export const LOOKUP_STORES = [
   'www.epocacosmeticos.com.br',
   // Acrescentados em 09/2026: acharam 12 de 41 produtos que as outras não tinham
   // (marcas pequenas, cervejas artesanais, frios fracionados).
-  'www.zonasul.com.br',
   'www.gbarbosa.com.br',
   'www.bretas.com.br',
   // Acrescentados em 10/2026. Em amostras de 25 produtos de cada catálogo, o
@@ -60,9 +60,14 @@ export const LOOKUP_STORES = [
   // O site principal destes recusa o repassador; o endereço de bastidores da
   // VTEX (conta.vtexcommercestable.com.br) responde a mesma busca pública.
   'lojasrede.vtexcommercestable.com.br',
-  'comper.vtexcommercestable.com.br',
   'carrefourbrfood.vtexcommercestable.com.br',
+  // Acrescentadas em 12/2026, no lugar de Zona Sul (403) e Comper (fora do ar).
+  'www.santaluzia.com.br',
+  'www.giga.com.vc',
 ];
+// Muitos vendedores e nomes piores: consultada junto, mas só vale quando
+// nenhuma loja acima tem o código, e nunca com nome de kit.
+const LAST_STORE = 'www.americanas.com.br';
 
 // Busca por nome: o Zaffari primeiro (as sugestões dele aparecem no topo),
 // depois 3 supermercados e 1 farmácia (10 de 10 no teste), e os gaúchos.
@@ -137,6 +142,10 @@ export default {
           }
           return withCors(res, allowed);
         }
+        // Amostra do catálogo (só leitura, produtos públicos das lojas).
+        case '/catalogo/amostra':
+          if (!env.CATALOG) return withCors(json({ error: 'Sem banco' }, 503), allowed);
+          return withCors(json(await catalogSample(env.CATALOG, Math.max(0, Number(url.searchParams.get('de')) || 0))), allowed);
         case '/search': {
           const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
           if (normalize(q).length < 2) return withCors(json({ error: 'Digite pelo menos 2 letras.' }, 400), allowed);
@@ -594,6 +603,9 @@ function cleanWebTitle(title, digits) {
 }
 
 async function lookupStores(ean) {
+  const last = storeJson(LAST_STORE, `/api/catalog_system/pub/products/search?fq=alternateIds_Ean:${ean}`)
+    .then((data) => (Array.isArray(data) ? data : []).map((p) => toProduct(p, LAST_STORE, ean)).find((p) => p.name && !isKit(p.name, LAST_STORE)) || null)
+    .catch(() => null);
   const tries = LOOKUP_STORES.map((host) =>
     storeJson(host, `/api/catalog_system/pub/products/search?fq=alternateIds_Ean:${ean}`).then((data) => {
       const p = Array.isArray(data) && data[0];
@@ -610,7 +622,8 @@ async function lookupStores(ean) {
     }
     return { found: true, product };
   } catch {
-    return { found: false };
+    const product = await last;
+    return product ? { found: true, product } : { found: false };
   }
 }
 
@@ -645,7 +658,7 @@ export async function diag(env = {}) {
   // Um código por loja: o plano grátis deixa 50 consultas externas por
   // chamada (27 lojas + 7 da busca de amostra).
   const probes = ['7891000100103'];
-  const rows = await Promise.all(LOOKUP_STORES.map(async (host) => {
+  const rows = await Promise.all([...LOOKUP_STORES, LAST_STORE].map(async (host) => {
     const t0 = Date.now();
     let hits = 0;
     let status = 'ok';

@@ -351,7 +351,16 @@ depender de a loja estar no ar, e guardar o que um dia sumir do site.
   (`fq=C:/departamento/categoria/`, até `_from=2500`). Acabou a categoria,
   vai para a próxima; acabou a loja, a próxima. ~29 mil produtos por dia no
   máximo, bem abaixo das 100 mil escritas. A tentativa é anotada antes de
-  baixar: três tentativas sem sucesso no mesmo lugar pulam a categoria.
+  baixar: duas tentativas sem sucesso fazem a página ser relida de 5 em 5, e
+  só o pedaço ruim é pulado (antes, pulava o resto da categoria). Loja que
+  recusa (401/403/429) é deixada na hora. `/diag` mostra os números por loja.
+- **Filtro (`worker/src/filtro.js`, 12/2026):** só entra o que se usa e se
+  repõe em casa, mais utensílio de mercado (concha, pote, faca). Fora: roupa,
+  brinquedo, eletrônico, carro, livro, produto adulto e kit de vendedor. Vale
+  só para o robô; o que a pessoa escaneia não é filtrado.
+- **Americanas (12/2026):** só Alimentos e bebidas, de 10 em 10. No `/lookup`
+  é a última: só vale se nenhuma outra loja tem o código.
+- **Conferir:** `GET /catalogo/amostra?de={código}` mostra 40 produtos.
 - **Aprende sozinho:** o que o `/lookup` e o `/search` acham ao vivo também
   entra (CadastroProduto, Cosmos e Kodebar entram sem foto nem categoria).
 - **Formato, feito para caber muito:**

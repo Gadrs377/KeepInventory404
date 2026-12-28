@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
   varints, unvarints, tidyName, gtinNumber, imageUrlOf, packImage, rowsFromVtex, leavesOf,
-  saveRows, catalogGet, catalogLearn, photoSave, photoGet, catalogStep, catalogStats, ensureSchema, CATALOG_STORES, PAGE,
+  saveRows, catalogGet, catalogLearn, photoSave, photoGet, catalogStep, catalogStats, ensureSchema, catalogSample, CATALOG_STORES, PAGE,
 } from '../src/catalog.js';
 
 // D1 de mentira: prepare().bind().first()/all()/run() e batch().
@@ -159,13 +159,13 @@ await test('robô: árvore de categorias, páginas, próxima categoria, próxima
   assert.equal(stats.produtos, PAGE + 3 + 3 + 3 + PAGE); // a loja b começa pela 1ª página cheia
 });
 
-await test('robô: loja fora do ar não trava (pula depois de 3 erros)', async () => {
+await test('robô: loja fora do ar não trava (pula depois de 2 erros)', async () => {
   const db = fakeD1();
   const fetchImpl = async () => new Response('não', { status: 503 });
   const stores = [['a.test', 'a'], ['b.test', 'b']];
   const seen = [];
   for (let k = 0; k < 4; k++) seen.push((await catalogStep(db, { fetchImpl, stores })).host);
-  assert.deepEqual(seen, ['a.test', 'a.test', 'a.test', 'b.test']);
+  assert.deepEqual(seen, ['a.test', 'a.test', 'b.test', 'b.test']);
   assert.equal((await catalogStats(db)).erros, 4);
 });
 
@@ -181,6 +181,65 @@ await test('robô: poucas consultas por rodada (limite do D1: 50)', async () => 
   const before = db.queries;
   await catalogStep(db, { fetchImpl, stores: [['a.test', 'a']] });
   assert.ok(db.queries - before < 50, `${db.queries - before} consultas`);
+});
+
+// Loja de mentira com `total` produtos numa categoria só; `fail(from, to)` diz se a página dá erro.
+function fakeStore(total, fail = () => false, calls = []) {
+  return async (url) => {
+    calls.push(decodeURIComponent(url));
+    const u = new URL(url);
+    if (u.pathname.includes('/category/tree/')) return Response.json([{ id: 322, children: [{ id: 5, children: [{ id: 9 }] }] }, { id: 7, children: [] }]);
+    const from = Number(u.searchParams.get('_from')); const to = Number(u.searchParams.get('_to'));
+    if (fail(from, to)) return new Response('erro', { status: 500 });
+    return Response.json(Array.from({ length: Math.max(0, Math.min(total, to + 1) - from) }, (_, k) => vtexProduct({
+      productName: `Produto ${from + k}`, items: [{ ean: gtin(300000000000 + from + k) }] })));
+  };
+}
+
+await test('robô: produto com defeito perde só o pedaço de 5, não o resto da categoria', async () => {
+  const db = fakeD1();
+  const fetchImpl = fakeStore(50, (from, to) => from <= 27 && to >= 27); // o 28º derruba a página
+  const stores = [['a.test', 'a', { only: [7] }], ['b.test', 'b', { only: [7] }]];
+  let host = 'a.test'; let n = 0;
+  while (host === 'a.test' && n++ < 40) host = (await catalogStep(db, { fetchImpl, stores })).host;
+  const st = await catalogStats(db);
+  assert.equal(st.lojas['a.test'].novos, 45);
+  assert.equal(st.lojas['a.test'].erros, 4);
+  assert.equal(host, 'b.test');
+});
+
+await test('robô: loja que recusa (403) é deixada na primeira vez', async () => {
+  const db = fakeD1();
+  const fetchImpl = async () => new Response('não', { status: 403 });
+  const seen = [];
+  for (let k = 0; k < 3; k++) seen.push((await catalogStep(db, { fetchImpl, stores: [['a.test', 'a'], ['b.test', 'b']] })).host);
+  assert.deepEqual(seen, ['a.test', 'b.test', 'a.test']);
+});
+
+await test('robô: começa pelas lojas novas; Americanas só Alimentos, de 10 em 10, e relê em outras ordens', async () => {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await db.prepare("INSERT INTO c (k, v) VALUES ('cur', ?)").bind(JSON.stringify({ s: 15, k: 95, f: 260, t: 0 })).run();
+  const calls = [];
+  const fetchImpl = fakeStore(4000, undefined, calls);
+  for (let k = 0; k < 252; k++) assert.equal((await catalogStep(db, { fetchImpl })).host, 'www.americanas.com.br');
+  assert.ok(calls[0].endsWith('/category/tree/3'));
+  assert.ok(calls.every((u) => !u.includes('fq=C:/7/')));
+  assert.ok(calls.includes('https://www.americanas.com.br/api/catalog_system/pub/products/search?fq=C:/322/5/9/&_from=2490&_to=2499'));
+  assert.ok(calls.at(-1).includes('fq=C:/322/5/9/&O=OrderByNameASC&_from=10&_to=19'), calls.at(-1));
+});
+
+await test('robô: passa direto pelas lojas que pararam', async () => {
+  const db = fakeD1();
+  await ensureSchema(db);
+  await db.prepare("INSERT INTO c (k, v) VALUES ('cur', ?)").bind(JSON.stringify({ v: 2, s: 14, k: 0, f: 0, t: 0 })).run();
+  assert.equal((await catalogStep(db, { fetchImpl: fakeStore(3) })).host, 'www.gbarbosa.com.br');
+});
+
+await test('amostra do catálogo', async () => {
+  const db = fakeD1();
+  await catalogLearn(db, { ean: '7896098900208', name: 'Detergente Ypê', category: '/Limpeza/', brand: 'Ypê', store: 'www.giga.com.vc' });
+  assert.deepEqual(await catalogSample(db, 7e12), [{ ean: 7896098900208, nome: 'Detergente Ypê', categoria: '/Limpeza/', loja: 'www.giga.com.vc' }]);
 });
 
 function gtin(n12) {

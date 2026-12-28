@@ -18,6 +18,8 @@
 //   da foto é remontado: https://{conta}.vteximg.com.br/arquivos/ids/{n}-320-320
 // - O tamanho não é guardado: sai do nome.
 
+import { worthKeeping, MARKETPLACES } from './filtro.js';
+
 // Lojas do catálogo: [endereço da busca, conta das imagens]. SÓ ACRESCENTAR NO
 // FIM: a posição de cada uma está gravada nos produtos (p.i % 64).
 export const CATALOG_STORES = [
@@ -48,14 +50,27 @@ export const CATALOG_STORES = [
   ['lojasrede.vtexcommercestable.com.br', 'lojasrede'],
   ['comper.vtexcommercestable.com.br', 'comper'],
   ['carrefourbrfood.vtexcommercestable.com.br', 'carrefourbr'],
+  // Acrescentadas em 12/2026. Americanas: só Alimentos e bebidas (departamento
+  // 322, ~68 mil itens; o site todo tem 7 milhões), pela árvore de 3 níveis e
+  // de 10 em 10, porque 20 produtos dela dão 650 KB de JSON.
+  ['www.americanas.com.br', 'americanas', { only: [322], depth: 3, page: 10 }],
+  ['www.santaluzia.com.br', 'santaluzia'],
+  ['www.giga.com.vc', 'gigavc'],
 ];
+// Pararam de entregar o catálogo (12/2026): Zona Sul recusa (403), Comper fora
+// do ar (400), Época sem árvore de categorias (404). O robô passa direto.
+const STOPPED = new Set(['www.zonasul.com.br', 'comper.vtexcommercestable.com.br', 'www.epocacosmeticos.com.br']);
+const NEW_FROM = 27; // na primeira rodada desta versão, o robô começa pelas novas
 const NO_STORE = 63; // produto que veio de catálogo de código de barras (sem loja nem foto)
 const STORE_OF = new Map(CATALOG_STORES.map(([host], i) => [host, i]));
 
 // Por rodada do robô: uma página pequena. Cada produto vem da loja com ~13 KB
 // de JSON, e o plano grátis dá ~10 ms de CPU por execução.
 export const PAGE = 20;
+const SMALL = 5; // página que falhou é relida em pedaços deste tamanho
 const MAX_FROM = 2500; // a busca da VTEX não pagina além disso
+// Categoria maior que isso é relida em outras ordens, que mostram outros 2.500.
+const ORDERS = ['&O=OrderByNameASC', '&O=OrderByNameDESC', '&O=OrderByReleaseDateDESC'];
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS p (e INTEGER PRIMARY KEY, n BLOB NOT NULL, i INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS w (id INTEGER PRIMARY KEY, t TEXT NOT NULL UNIQUE)',
@@ -276,35 +291,66 @@ async function storeGet(host, path, fetchImpl) {
   return res.json();
 }
 
-// Folhas da árvore de categorias: "/departamento/categoria/".
-export function leavesOf(tree) {
+// Folhas da árvore de categorias: "/departamento/categoria/" (e mais um nível
+// com depth 3). `only`: só estes departamentos.
+export function leavesOf(tree, { only = null, depth = 2 } = {}) {
   const out = [];
-  for (const d of tree || []) {
-    const kids = d.children || [];
-    if (!kids.length) out.push(`/${d.id}/`);
-    for (const c of kids) out.push(`/${d.id}/${c.id}/`);
-  }
+  const walk = (node, path, level) => {
+    const here = `${path}${node.id}/`;
+    const kids = level < depth ? node.children || [] : [];
+    if (!kids.length) out.push(here);
+    for (const k of kids) walk(k, here, level + 1);
+  };
+  for (const d of tree || []) if (!only || only.includes(d.id)) walk(d, '/', 1);
   return out;
 }
 
-// Uma rodada: uma página de uma categoria de uma loja. Guarda onde parou.
+// Uma rodada: uma página de uma categoria de uma loja. Guarda onde parou:
+// s loja, k categoria, f posição, t tentativas no mesmo lugar, z tamanho da
+// página depois de uma falha, x pedaços pulados em seguida.
+// Página que falha (um produto com defeito derruba a página inteira, ou ela é
+// grande demais para o Worker) é relida de 5 em 5, e só o pedaço ruim é pulado.
 export async function catalogStep(db, { fetchImpl = fetch, stores = CATALOG_STORES } = {}) {
   await ensureSchema(db);
   const st = await getState(db, 'cur', { s: 0, k: 0, f: 0, t: 0 });
   const stats = await getState(db, 'stats', { produtos: 0, rodadas: 0, erros: 0 });
+  if (stores === CATALOG_STORES && !st.v) Object.assign(st, { v: 2, s: NEW_FROM, k: 0, f: 0, t: 0 });
   st.s %= stores.length;
+  const nextStore = () => {
+    let n = 0;
+    do { st.s = (st.s + 1) % stores.length; n += 1; } while (STOPPED.has(stores[st.s][0]) && n < stores.length);
+    Object.assign(st, { k: 0, f: 0, t: 0, z: 0, x: 0 });
+  };
+  if (STOPPED.has(stores[st.s][0])) nextStore();
   let leaves = await getState(db, `folhas:${st.s}`, null);
   const nextLeaf = () => {
-    if (leaves && st.k + 1 < leaves.length) Object.assign(st, { k: st.k + 1, f: 0, t: 0 });
-    else Object.assign(st, { s: (st.s + 1) % stores.length, k: 0, f: 0, t: 0 });
+    if (leaves && st.k + 1 < leaves.length) Object.assign(st, { k: st.k + 1, f: 0, t: 0, z: 0 });
+    else nextStore();
   };
-  // Três tentativas sem sucesso no mesmo lugar (loja fora do ar, página que
-  // estoura o tempo do Worker): pula a categoria, ou a loja se nem a árvore veio.
-  if ((st.t || 0) >= 3) {
-    nextLeaf();
+  const fullPage = () => (stores[st.s][2] && stores[st.s][2].page) || PAGE;
+  // Acabou o que esta posição pode mostrar?
+  const advance = (size) => {
+    st.t = 0;
+    st.f += size;
+    if (st.z && st.f % fullPage() === 0) st.z = 0; // passou do trecho ruim: volta ao normal
+    if (st.f >= MAX_FROM) nextLeaf();
+  };
+  // Duas tentativas sem sucesso no mesmo lugar (a execução pode ter morrido no
+  // meio, sem anotar erro): sem a árvore, próxima loja; página inteira, lê em
+  // pedaços; pedaço, pula. Oito pedaços ruins seguidos: a categoria não responde.
+  if ((st.t || 0) >= 2) {
+    if (!leaves) nextStore();
+    else if (!st.z) Object.assign(st, { z: SMALL, t: 0 });
+    else {
+      st.x = (st.x || 0) + 1;
+      if (st.x % 8 === 0) { if (st.x >= 24) nextStore(); else nextLeaf(); } else advance(st.z);
+    }
     leaves = await getState(db, `folhas:${st.s}`, null);
   }
-  const [host] = stores[st.s];
+  const [host, , opts = {}] = stores[st.s];
+  const at = st.s;
+  const byStore = await getState(db, 'lojas', {});
+  const mine = byStore[host] || (byStore[host] = { novos: 0, fora: 0, erros: 0 });
   // A tentativa é anotada antes: se a execução morrer no meio, a próxima sabe.
   st.t = (st.t || 0) + 1;
   await setState(db, 'cur', st).run();
@@ -312,29 +358,71 @@ export async function catalogStep(db, { fetchImpl = fetch, stores = CATALOG_STOR
   let added = 0;
   try {
     if (!leaves) {
-      leaves = leavesOf(await storeGet(host, '/api/catalog_system/pub/category/tree/2', fetchImpl));
-      writes.push(setState(db, `folhas:${st.s}`, leaves));
+      leaves = leavesOf(await storeGet(host, `/api/catalog_system/pub/category/tree/${opts.depth || 2}`, fetchImpl), opts);
+      writes.push(setState(db, `folhas:${at}`, leaves));
     }
     const leaf = leaves[st.k];
+    const size = st.z || fullPage();
     let page = [];
-    if (leaf) page = await storeGet(host, `/api/catalog_system/pub/products/search?fq=C:${leaf}&_from=${st.f}&_to=${st.f + PAGE - 1}`, fetchImpl);
-    const rows = (Array.isArray(page) ? page : []).flatMap((p) => rowsFromVtex(p, host));
+    if (leaf) {
+      const [path, order = ''] = leaf.split('&');
+      page = await storeGet(host, `/api/catalog_system/pub/products/search?fq=C:${path}${order && `&${order}`}&_from=${st.f}&_to=${st.f + size - 1}`, fetchImpl);
+    }
+    const list = Array.isArray(page) ? page : [];
+    const all = list.flatMap((p) => rowsFromVtex(p, host));
+    const rows = all.filter((r) => worthKeeping({ ...r, host }));
+    mine.fora += all.length - rows.length;
     added = await saveRows(db, rows);
+    st.x = 0;
     // Próxima página; categoria acabou (ou chegou ao limite): próxima categoria; loja acabou: próxima loja.
-    if (Array.isArray(page) && page.length === PAGE && st.f + PAGE < MAX_FROM) Object.assign(st, { f: st.f + PAGE, t: 0 });
-    else nextLeaf();
+    if (list.length === size) {
+      // Bateu no limite com página cheia: relê a categoria em outras ordens.
+      if (st.f + size >= MAX_FROM && MARKETPLACES.has(host) && !leaf.includes('&')) {
+        leaves.splice(st.k + 1, 0, ...ORDERS.map((o) => leaf + o));
+        writes.push(setState(db, `folhas:${at}`, leaves));
+      }
+      advance(size);
+    } else nextLeaf();
   } catch (err) {
     stats.erros += 1;
-    stats.ultimoErro = `${host}: ${String(err && err.message || err).slice(0, 80)}`;
+    mine.erros += 1;
+    mine.erro = String(err && err.message || err).slice(0, 80);
+    stats.ultimoErro = `${host}: ${mine.erro}`;
+    // Loja que recusa o acesso: não insiste, tenta na próxima volta.
+    if (/HTTP (401|403|429)/.test(mine.erro)) nextStore();
   }
+  mine.novos += added;
+  mine.visto = new Date().toISOString().slice(0, 10);
   stats.produtos += added;
   stats.rodadas += 1;
   stats.loja = host;
-  writes.push(setState(db, 'cur', st), setState(db, 'stats', stats));
+  writes.push(setState(db, 'cur', st), setState(db, 'stats', stats), setState(db, 'lojas', byStore));
   await db.batch(writes);
   return { host, added, state: st };
 }
 
+// Amostra do que está guardado, para conferir se entrou lixo: até 40 produtos a
+// partir do código `from`, na ordem do banco. Só leitura.
+export async function catalogSample(db, from = 0) {
+  const { results } = await db.prepare('SELECT e, n, i FROM p WHERE e >= ? ORDER BY e LIMIT 40').bind(from).all();
+  const rows = results.map((r) => ({ e: r.e, i: Number(r.i), nums: unvarints(r.n) }));
+  const text = new Map();
+  for (const part of chunks([...new Set(rows.flatMap((r) => r.nums).filter(Boolean))], MAX_PARAMS)) {
+    const w = await db.prepare(`SELECT id, t FROM w WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+    for (const r of w.results) text.set(r.id, r.t);
+  }
+  return rows.map(({ e, i, nums }) => {
+    const cut = nums.indexOf(0);
+    const s = CATALOG_STORES[i % 64];
+    return {
+      ean: e,
+      nome: (cut < 0 ? nums : nums.slice(0, cut)).map((id) => text.get(id) || '').join(' '),
+      categoria: cut < 0 ? '' : text.get(nums[cut + 1]) || '',
+      loja: s ? s[0] : 'catalogo',
+    };
+  });
+}
+
 export async function catalogStats(db) {
-  try { return { ligado: true, ...(await getState(db, 'stats', { produtos: 0, rodadas: 0, erros: 0 })), posicao: await getState(db, 'cur', null) }; } catch (err) { return { ligado: true, erro: String(err && err.message || err) }; }
+  try { return { ligado: true, ...(await getState(db, 'stats', { produtos: 0, rodadas: 0, erros: 0 })), posicao: await getState(db, 'cur', null), lojas: await getState(db, 'lojas', {}) }; } catch (err) { return { ligado: true, erro: String(err && err.message || err) }; }
 }
