@@ -47,27 +47,27 @@ test('produto com parte das datas: mostra as marcadas, avisa a repetida e guarda
   const s = await openMode(async () => {
     const st = await import('/js/store.js');
     await st.addStock('7891000100103', 3, { name: 'Leite Integral 1L', area: 'cozinha', barcodes: ['7891000100103'] });
-    await st.addLot('7891000100103', 2, '2026-10-15');
+    await st.addLot('7891000100103', 2, '2031-10-15');
   });
   try {
     await s.readCode(LEITE);
     await s.page.waitForSelector('.exp-existing');
-    assert.match((await s.page.textContent('.exp-existing')).replace(/\s+/g, ' '), /Validades já cadastradas 15\/10\/2026 .*2 unidades .*Falta 1 unidade\./);
+    assert.match((await s.page.textContent('.exp-existing')).replace(/\s+/g, ' '), /Validades já cadastradas 15\/10\/2031 .*2 unidades .*Falta 1 unidade\./);
     assert.match(await s.page.textContent('.sheet .exp-product'), /Leite Integral 1L/, 'o produto reconhecido aparece no topo');
-    await s.typeDate('15/10/26');
+    await s.typeDate('15/10/31');
     assert.match(await s.page.textContent('.exp-dup-ask'), /Essa data já está cadastrada/);
-    assert.match(await s.page.textContent('.exp-dup-box .exp-dates-row.is-match'), /15\/10\/2026.*2 unidades/s);
+    assert.match(await s.page.textContent('.exp-dup-box .exp-dates-row.is-match'), /15\/10\/2031.*2 unidades/s);
     await s.page.click('[data-other]');
-    await s.typeDate('20/11/26');
+    await s.typeDate('20/11/31');
     assert.equal(await s.page.isVisible('.exp-confirm-page:not([hidden]) .exp-dup-box'), false);
     await s.page.click('.exp-confirm-page:not([hidden]) [data-done]');
     await s.page.waitForSelector('.screen-validade .receipt-line');
-    assert.deepEqual(await s.lots(LEITE), [['2026-10-15', 2], ['2026-11-20', 1]]);
+    assert.deepEqual(await s.lots(LEITE), [['2031-10-15', 2], ['2031-11-20', 1]]);
     assert.match(await s.page.textContent('.screen-validade .receipt-lines'), /Leite Integral 1L.*20\/11/s);
     // Desfazer tira a data que acabou de entrar.
     await s.page.click('.toast button:has-text("Desfazer")');
     await s.page.waitForFunction(async () => (await (await import('/js/store.js')).lotsFor('7891000100103')).length === 1);
-    assert.deepEqual(await s.lots(LEITE), [['2026-10-15', 2]]);
+    assert.deepEqual(await s.lots(LEITE), [['2031-10-15', 2]]);
     assert.deepEqual(s.errors, []);
   } finally { await s.ctx.close(); }
 });

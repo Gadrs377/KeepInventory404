@@ -2,8 +2,11 @@
 // Usa o BarcodeDetector nativo quando existe (Android/Chrome) e o polyfill ZXing
 // em WebAssembly quando não existe (iPhone/Safari, desktop Firefox).
 
-// qr_code: o QR Code da nota fiscal do mercado (importa a compra inteira).
-const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'];
+import { parseGs1 } from './gs1.js';
+
+// qr_code: o QR Code da nota fiscal do mercado (importa a compra inteira) e o das
+// embalagens novas. data_matrix: caixas de remédio. Os dois podem trazer a validade.
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code', 'data_matrix'];
 const SCAN_INTERVAL = 150;
 // O mesmo código só é aceito de novo depois de sumir do visor por este tempo.
 const GONE_BEFORE_REPEAT = 800;
@@ -42,7 +45,7 @@ export function cameraSupported() {
 
 /**
  * Cria um leitor ligado a um <video>.
- * onCode(code) é chamado uma vez por código confirmado; o leitor fica pausado
+ * onCode(code, gs1) é chamado uma vez por código confirmado; o leitor fica pausado
  * até resume() ser chamado.
  */
 export function createScanner(video, { onCode, onError }) {
@@ -104,7 +107,16 @@ export function createScanner(video, { onCode, onError }) {
       return;
     }
     if (!running || paused) return;
-    const value = codes && codes[0] && String(codes[0].rawValue || '').trim();
+    const values = (codes || []).map((c) => String(c.rawValue || '').trim()).filter(Boolean);
+    // Com as barras e o código 2D juntos no visor, vale o 2D, que traz a validade.
+    // Os dois viram o mesmo código: a embalagem não conta duas vezes.
+    let gs1 = null;
+    for (const v of values) {
+      const g = parseGs1(v);
+      if (g && (!gs1 || (!gs1.expiresAt && g.expiresAt))) gs1 = g;
+    }
+    // Um QR Code ou DataMatrix qualquer na embalagem não esconde as barras.
+    const value = gs1 ? gs1.code : values.find((v) => /^\d{8,14}$/.test(v)) || values[0];
     if (!value) { candidate = null; return; }
     const t = Date.now();
     // A embalagem que acabou de ser registrada continua na frente da câmera:
@@ -114,11 +126,12 @@ export function createScanner(video, { onCode, onError }) {
       return;
     }
     // Confirmação dupla: aceita só quando duas leituras seguidas concordam.
-    if (candidate !== value) { candidate = value; return; }
+    if (!candidate || candidate.value !== value) { candidate = { value, gs1 }; return; }
+    const found = gs1 && gs1.expiresAt ? gs1 : candidate.gs1 || gs1;
     candidate = null;
     lastAccepted = { code: value, seenAt: t };
     paused = true;
-    onCode?.(value);
+    onCode?.(value, found);
   }
 
   function pause() { paused = true; }

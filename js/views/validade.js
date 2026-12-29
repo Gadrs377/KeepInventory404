@@ -172,7 +172,7 @@ export default function mountValidade(root) {
     });
   }
 
-  async function markProduct(product, barcode, msCodigo = null) {
+  async function markProduct(product, barcode, msCodigo = null, found = '') {
     const cur = (await getProduct(product.code)) || product;
     const lots = await lotsFor(cur.code);
     const dated = lots.reduce((a, l) => a + l.qty, 0);
@@ -218,6 +218,7 @@ export default function mountValidade(root) {
       label: `Validade de ${cur.name}`,
       doneClass: 'btn-mode',
       head,
+      found,
     });
     if (!picked || !picked.length) {
       tel('validade-modo', { ...log, resultado: 'fechou' });
@@ -299,7 +300,7 @@ export default function mountValidade(root) {
     });
   }
 
-  async function handleCode(barcode, msCodigo = null) {
+  async function handleCode(barcode, msCodigo = null, found = '') {
     // "Buscar pelo nome" do leitor: procura entre o que tem no armário.
     if (barcode.startsWith('SEM-')) {
       const list = (await listProducts()).filter((p) => p.qty > 0).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
@@ -319,7 +320,7 @@ export default function mountValidade(root) {
       return;
     }
     const product = local.length === 1 ? local[0] : await pickProduct(local);
-    if (product) await markProduct(product, barcode, msCodigo);
+    if (product) await markProduct(product, barcode, msCodigo, found);
   }
 
   $('[data-finish]', root).addEventListener('click', () => {
@@ -337,9 +338,9 @@ export default function mountValidade(root) {
   // Telemetria: quanto tempo a câmera do código levou para ler, contando de
   // quando ela ficou pronta (ao abrir ou ao voltar de um produto).
   let readyAt = Date.now();
-  const onCode = async (barcode) => {
+  const onCode = async (barcode, gs1) => {
     const msCodigo = Date.now() - readyAt;
-    try { await handleCode(barcode, barcode.startsWith('SEM-') ? null : msCodigo); } finally { readyAt = Date.now(); }
+    try { await handleCode(barcode, barcode.startsWith('SEM-') ? null : msCodigo, gs1 ? gs1.expiresAt : ''); } finally { readyAt = Date.now(); }
   };
   const cam = mountCamera($('.cam-host', root), { onCode, altLabel: 'Procurar pelo nome', bar: true });
   $('[data-type]', root).addEventListener('click', () => cam.manual());

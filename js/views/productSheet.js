@@ -44,13 +44,13 @@ const NEW_MSG = {
  *   null                       (fechou sem registrar)
  * `qty` sugere a quantidade inicial (ex.: um código lido 3 vezes no modo rápido).
  */
-export function showProductSheet({ mode, barcode, productId, qty = 1 }) {
+export function showProductSheet({ mode, barcode, productId, qty = 1, expiresAt = '' }) {
   return openSheet({
     mode,
     title: { entrada: 'Guardar', saida: 'Tirar', contagem: 'Contar' }[mode] || '',
     label: barcode && barcode.startsWith('SEM-') ? 'Produto sem código' : 'Produto lido',
     render(body, close) {
-      const ctx = { body, close, mode, barcode, qty };
+      const ctx = { body, close, mode, barcode, qty, expiresAt };
       loading(ctx, barcode || '');
       start(ctx, productId).catch((err) => {
         body.insertAdjacentHTML('beforeend', `<p class="field-error">${esc(err.message)}</p>`);
@@ -393,7 +393,7 @@ async function productForm(ctx, local, { fromList = false, fromChooser = false }
   });
   const other = $('[data-other]', body);
   if (other) other.addEventListener('click', () => newForm(ctx, { status: 'other' }));
-  expiry = bindExpiryRow(body, { total: () => step.value, form: $('form', body) });
+  expiry = bindExpiryRow(body, { total: () => step.value, form: $('form', body), found: ctx.expiresAt });
 
   onSubmit(ctx, step, async (n) => {
     if (mode === 'entrada') {
@@ -482,7 +482,7 @@ async function newForm(ctx, result, { photo = null } = {}) {
     label: mode === 'contagem' ? 'Quantos tem' : 'Quantidade',
     onChange: (n) => { submit.innerHTML = actionLabel(mode, n); if (expiry) expiry.refresh(); },
   });
-  expiry = bindExpiryRow(body, { total: () => step.value, form: $('form', body) });
+  expiry = bindExpiryRow(body, { total: () => step.value, form: $('form', body), found: ctx.expiresAt });
 
   const areaBox = $('[data-area]', body);
   const areaHint = $('[data-area-hint]', body);

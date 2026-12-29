@@ -84,7 +84,7 @@ export function mountCamera(host, { onCode, onNota = null, compact = false, altL
     }, qrMode ? 6000 : HINT_AFTER);
   }
 
-  async function handle(code, fn = onCode) {
+  async function handle(code, fn = onCode, gs1 = null) {
     if (handling) return;
     handling = true;
     clearTimeout(hintTimer);
@@ -92,7 +92,7 @@ export function mountCamera(host, { onCode, onNota = null, compact = false, altL
     scanner.pause();
     pausedLook(true);
     try {
-      await fn(code);
+      await fn(code, gs1);
     } finally {
       handling = false;
       if (alive && !paused) { scanner.resume(); armHint(); pausedLook(false); }
@@ -100,7 +100,7 @@ export function mountCamera(host, { onCode, onNota = null, compact = false, altL
   }
 
   const scanner = createScanner(video, {
-    onCode(code) {
+    onCode(code, gs1) {
       if (!isValidCode(code)) {
         // QR Code da nota fiscal: importa a compra inteira (em qualquer modo).
         const p = onNota && notaParam(code);
@@ -116,7 +116,8 @@ export function mountCamera(host, { onCode, onNota = null, compact = false, altL
       aim.classList.add('is-hit');
       beep(sound());
       vibrate(40);
-      handle(code);
+      if (gs1) tel('codigo2d', { codigo: code, validade: gs1.expiresAt });
+      handle(code, onCode, gs1);
     },
     onError({ kind, err }) {
       tel('camera', { erro: kind, nome: (err && err.name) || '', rota: location.hash });

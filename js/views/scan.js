@@ -165,7 +165,12 @@ export default function mountScan(root, { mode: initialMode, code: initialCode }
     session.delete(key); // volta para o fim: é a linha mais recente
     entry.product = product;
     entry.n += n;
-    entry.moves.push({ id: movement.id, n });
+    if (movement.expiresAt) {
+      const d = formatDate(movement.expiresAt);
+      const had = entry.dates ? entry.dates.split(', ') : [];
+      if (!had.includes(d)) entry.dates = [...had, d].join(', ');
+    }
+    entry.moves.push({ id: movement.id, n, date: movement.expiresAt ? formatDate(movement.expiresAt) : '' });
     session.set(key, entry);
     lastKey = key;
     renderLast(fresh);
@@ -190,6 +195,8 @@ export default function mountScan(root, { mode: initialMode, code: initialCode }
       const mv = entry.moves.pop();
       const restored = await undoMovement(mv.id);
       entry.n -= mv.n;
+      // A data que veio nesta leitura sai do cartão junto com ela.
+      if (mv.date && entry.dates && !entry.moves.some((x) => x.date === mv.date)) entry.dates = entry.dates.split(', ').filter((d) => d !== mv.date).join(', ');
       entry.product = restored;
       stats.undos += 1;
       if (stats.lastSwitch && Date.now() - stats.lastSwitch < 60000) {
@@ -238,6 +245,8 @@ export default function mountScan(root, { mode: initialMode, code: initialCode }
           renderLast();
           toast(`Validade ${s.dates}.`, { mode: 'entrada', duration: 2500 });
         }
+      } catch (err) {
+        toast(err.message, { duration: 3000 });
       } finally {
         cam.resume();
       }
@@ -350,20 +359,22 @@ export default function mountScan(root, { mode: initialMode, code: initialCode }
   });
 
   // Produto que o app não conhece (ou um código com vários): a folha pergunta.
-  async function sheetFlow(barcode, qty, m = mode) {
-    const r = await showProductSheet({ mode: m, barcode, qty });
+  async function sheetFlow(barcode, qty, m = mode, expiresAt = '') {
+    const r = await showProductSheet({ mode: m, barcode, qty, expiresAt });
     if (!r) return false;
     if (r.kind === 'switch') {
       // Tirar algo que não está no armário: vira Guardar aqui mesmo.
       setMode('entrada');
-      return sheetFlow(r.code, qty, 'entrada');
+      return sheetFlow(r.code, qty, 'entrada', expiresAt);
     }
     record(m, r.product, r.movement, r.n);
     return true;
   }
 
   // Cada leitura de um produto conhecido: 1 na hora, só com o bip.
-  async function handleCode(barcode) {
+  // `gs1`: o código 2D da embalagem trouxe a validade; ela entra junto.
+  async function handleCode(barcode, gs1) {
+    const expiresAt = (gs1 && gs1.expiresAt) || '';
     const m = mode;
     const local = barcode.startsWith('SEM-') ? [] : await productsByBarcode(barcode);
     if (local.length === 1) {
@@ -373,11 +384,11 @@ export default function mountScan(root, { mode: initialMode, code: initialCode }
         toast(`${p.name} já está zerado no armário.`, { duration: 3000 });
         return;
       }
-      const r = m === 'entrada' ? await addStock(p.code, 1) : await removeStock(p.code, 1);
+      const r = m === 'entrada' ? await addStock(p.code, 1, undefined, expiresAt) : await removeStock(p.code, 1);
       record(m, r.product, r.movement, 1);
       return;
     }
-    await sheetFlow(barcode);
+    await sheetFlow(barcode, undefined, m, expiresAt);
   }
 
   $('.mode-switch', root).addEventListener('change', (e) => {

@@ -342,7 +342,7 @@ Fontes avaliadas:
 
 ### 5.5 Catálogo próprio (`worker/src/catalog.js`, Cloudflare D1)
 
-Um banco SQLite grátis da Cloudflare (D1: 5 GB, 5 milhões de linhas lidas e
+Um banco SQLite grátis da Cloudflare (D1: 500 MB por banco, 5 milhões de linhas lidas e
 100 mil escritas por dia) com os produtos das lojas, para responder sem
 depender de a loja estar no ar, e guardar o que um dia sumir do site.
 
@@ -377,7 +377,7 @@ depender de a loja estar no ar, e guardar o que um dia sumir do site.
 - **Medido** (1.307 produtos reais de 60 páginas, `REDE=1 node test/catalog.mjs`):
   24,7 bytes de dados por produto (o nome codificado: 16,7 bytes, contra ~40
   em texto), ~41 bytes com as páginas do SQLite. Um milhão de produtos ≈ 45 MB;
-  os 5 GB dariam para mais de 100 milhões.
+  os 500 MB dariam para uns 12 milhões.
 - **Banco:** criado e ligado pelo `.github/workflows/worker.yml` na
   publicação (binding `CATALOG`). A chave `CLOUDFLARE_API_TOKEN` precisa de
   **Account › D1 › Edit**; sem isso, o Worker sai sem o catálogo e funciona
@@ -535,7 +535,14 @@ brasileiros e aceita chamadas do navegador (CORS liberado).
 
 - `getUserMedia({ video: { facingMode: 'environment' } })`, resolução ideal
   1280×720.
-- Formatos: `ean_13`, `ean_8`, `upc_a`, `upc_e`, `code_128`.
+- Formatos: `ean_13`, `ean_8`, `upc_a`, `upc_e`, `code_128`, `qr_code`,
+  `data_matrix`.
+- **Códigos 2D GS1 (`gs1.js`):** o QR Code novo das embalagens (GS1 Digital
+  Link) e o DataMatrix trazem o código do produto e, às vezes, a validade
+  (campos 17, 7003 ou 15). O código vira o mesmo das barras, então a embalagem
+  com os dois conta uma vez, e a validade entra junto ao Guardar e no modo
+  Validade. Não há botão nem aviso. Testado com códigos gerados, ainda não com
+  embalagens de verdade; a telemetria `codigo2d` mostra quando aparecer um.
 - Laço com `requestAnimationFrame`, decodificando no máximo a cada 150 ms para
   poupar bateria.
 - **Confirmação dupla:** um código só é aceito depois de lido igual em duas

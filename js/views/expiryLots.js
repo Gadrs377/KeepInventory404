@@ -126,7 +126,8 @@ function flow({ body, nav: navIn, total, lots, doneLabel, doneClass = 'btn-prima
   const track = (changes) => { if (!visit) return; Object.assign(visit, changes); usageSave(visit); };
 
   // Página 1: ler com a câmera (ou ir para digitar).
-  function scanPage({ asRoot = false } = {}) {
+  // `found`: a data já veio no código; começa na confirmação, sem abrir a câmera.
+  function scanPage({ asRoot = false, found = '' } = {}) {
     const el = page(`
       ${head}
       ${existing.length ? `
@@ -175,7 +176,7 @@ function flow({ body, nav: navIn, total, lots, doneLabel, doneClass = 'btn-prima
       body.append(el);
       nav = sheetNav(body, { el, title: 'Validade', onShow, onHide });
       scanIndex = 0;
-      onShow();
+      if (found) confirmPage(found); else onShow();
     } else {
       nav.push(el, { title: 'Validade', onShow, onHide });
       scanIndex = nav.depth - 1;
@@ -341,11 +342,12 @@ export function expiryRowHtml() {
  * Liga a linha "Validade" da folha de guardar. `form` é a página raiz (o
  * formulário). get() devolve [{ expiresAt, qty }].
  */
-export function bindExpiryRow(body, { total, form }) {
+export function bindExpiryRow(body, { total, form, found = '' }) {
   const row = $('[data-exp-row]', body);
   if (!row) return { get: () => [], refresh() {} };
   const value = $('[data-exp-value]', row);
-  const lots = [];
+  // `found`: a validade que veio no código 2D da embalagem lida (uma unidade).
+  const lots = found ? [{ expiresAt: found, qty: 1 }] : [];
   let nav = null;
 
   function summary() {
@@ -399,6 +401,7 @@ export function bindExpiryRow(body, { total, form }) {
     else f.scan();
   });
 
+  if (lots.length) paintRow();
   return {
     get: () => lots.slice(),
     // Mudou quantas estão entrando: as datas nunca somam mais que isso.
@@ -423,7 +426,7 @@ export function bindExpiryRow(body, { total, form }) {
  * as datas que o produto já tem (aparecem em cima da câmera). `mode`: a cor
  * da folha (o modo Validade usa a sua).
  */
-export function expirySheet({ free, existing = [], mode, label = 'Marcar validade', doneClass = 'btn-primary', head = '' }) {
+export function expirySheet({ free, existing = [], mode, label = 'Marcar validade', doneClass = 'btn-primary', head = '', found = '' }) {
   return openSheet({
     mode,
     label,
@@ -431,7 +434,7 @@ export function expirySheet({ free, existing = [], mode, label = 'Marcar validad
     render(body, close) {
       const lots = [];
       const f = flow({ body, nav: null, total: () => free, lots, doneLabel: 'Salvar', doneClass, existing, head, finish: () => close(lots.slice()) });
-      f.scan({ asRoot: true });
+      f.scan({ asRoot: true, found });
     },
   });
 }
